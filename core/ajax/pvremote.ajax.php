@@ -31,7 +31,7 @@ try {
         }
         $return = utils::o2a($pvremote);
         $return['cmd'] = array();
-        foreach ($dayinfo->getCmd() as $cmd) {
+        foreach ($pvremote->getCmd() as $cmd) {
             $cmd_info = utils::o2a($cmd);
             $cmd_info['value'] = $cmd->execCmd(null, 0);
             $return['cmd'][] = $cmd_info;
@@ -43,6 +43,6 @@ try {
     throw new Exception(__('Aucune methode correspondante à : ', __FILE__) . init('action'));
     /*     * *********Catch exeption*************** */
 } catch (Exception $e) {
-    ajax::error(displayExeption($e), $e->getCode());
+    ajax::error(displayException($e), $e->getCode());
 }
 ?>

@@ -17,9 +17,12 @@
  */
 require_once dirname(__FILE__) . "/../../../../core/php/core.inc.php";
 
-if (init('apikey') != config::byKey('api') || config::byKey('api') == '') {
-	connection::failed();
-	echo 'Clef API non valide, vous n\'etes pas autorisé à effectuer cette action (jeeApi)';
+$globalKey = config::byKey('api');
+if ($globalKey != '' && init('apikey') === $globalKey) {
+	// anciennes adresses, créées avant l'utilisation de la clé du plugin
+	log::add('pvremote', 'warning', __('Appel avec la clé API globale de Jeedom : enregistrez l\'équipement et recopiez la nouvelle adresse de notification', __FILE__));
+} else if (!jeedom::apiAccess(init('apikey'), 'pvremote')) {
+	echo __('Clef API non valide, vous n\'êtes pas autorisé à effectuer cette action (pvremote)', __FILE__);
 	die();
 }
 
