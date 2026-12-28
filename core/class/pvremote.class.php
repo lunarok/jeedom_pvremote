@@ -32,7 +32,7 @@ class pvremote extends eqLogic {
 
   public function preUpdate() {
     if ($this->getConfiguration('addr') == '') {
-      throw new Exception(__('L\adresse ne peut être vide',__FILE__));
+      throw new Exception(__('L\'adresse ne peut être vide',__FILE__));
     }
     if ($this->getConfiguration('key') == '') {
       throw new Exception(__('La clef API ne peut être vide',__FILE__));
@@ -41,7 +41,7 @@ class pvremote extends eqLogic {
 
   public function preSave() {
     $this->setLogicalId($this->getConfiguration('addr'));
-    $url = config::byKey('externalProtocol') . config::byKey('externalAddr') . ':' . config::byKey('externalPort') . config::byKey('externalComplement') . '/plugins/pvremote/core/api/jeePVR.php?apikey=' . config::byKey('api') . '&id=' . $this->getId();
+    $url = network::getNetworkAccess('external') . '/plugins/pvremote/core/api/jeePVR.php?apikey=' . jeedom::getApiKey('pvremote') . '&id=' . $this->getId();
     $this->setConfiguration('pushurl', $url);
   }
 
@@ -203,6 +203,33 @@ class pvremote extends eqLogic {
     }
   }
 
+  /**
+   * Décode une liste enregistrée en JSON, tableau vide si elle est absente ou invalide
+   */
+  public static function decodeList($_json) {
+    $return = json_decode((string) $_json, true);
+    return is_array($return) ? $return : array();
+  }
+
+  /**
+   * Garde les champs demandés, sous forme de texte
+   */
+  public static function keep($_data, $_fields) {
+    $return = array();
+    foreach ($_fields as $field) {
+      $return[$field] = isset($_data[$field]) ? (string) $_data[$field] : '';
+    }
+    return $return;
+  }
+
+  public function callApi($_url) {
+    $result = @file_get_contents($_url, false, stream_context_create(array('http' => array('timeout' => 20))));
+    if ($result === false) {
+      log::add('pvremote', 'error', __('Pas de réponse de ', __FILE__) . $this->getConfiguration('addr'));
+    }
+    return self::decodeList($result);
+  }
+
   public function getInformations() {
     $addr = $this->getConfiguration('addr');
     $key = $this->getConfiguration('key');
@@ -213,9 +240,8 @@ class pvremote extends eqLogic {
     if ($this->getConfiguration('type') == 'sickbeard') {
       //On récupère et sauvegarde les épisodes à venir
       $sbFuture = $sbAddr . '?cmd=future&sort=date&type=today';
-      $tabFuture = file_get_contents($sbFuture);
-      $getFuture = json_decode($tabFuture, true);
-      $finalFuture = $getFuture['data']['today'];
+      $getFuture = $this->callApi($sbFuture);
+      $finalFuture = isset($getFuture['data']['today']) ? $getFuture['data']['today'] : array();
       /* Avalaible for each episode :
       "airdate": "2015-08-21",
       "airs": "vendredi 8:00 ",
@@ -232,18 +258,12 @@ class pvremote extends eqLogic {
       "tvdbid": 255326,
       "weekday": 5
       */
-      $recordEp = '[';
-      $virgule = 0;
+      $list = array();
       $coming = pvremoteCmd::byEqLogicIdAndLogicalId($this->getId(),'coming');
       foreach($finalFuture as $episode) {
-        if ($virgule == 0) {
-          $virgule = 1;
-        } else {
-          $recordEp = $recordEp . ',';
-        }
-        $recordEp = $recordEp . '{"show_name":"' . $episode['show_name'] . '","season":"' . $episode['season'] . '","episode":"' . $episode['episode'] . '","tvdbid":"' . $episode['tvdbid'] . '"}';
+        $list[] = self::keep($episode, array('show_name', 'season', 'episode', 'tvdbid'));
       }
-      $recordEp = $recordEp . ']';
+      $recordEp = json_encode($list);
       //log::add('pvremote', 'debug', 'Dump : ' . $recordEp);
       //log::add('pvremote', 'debug', print_r($coming,true));
       $coming->setConfiguration('value', $recordEp);
@@ -253,9 +273,8 @@ class pvremote extends eqLogic {
 
       //On récupère et sauvegarde les épisodes à venir
       $sbMissed = $sbAddr . '?cmd=future&sort=date&type=missed';
-      $tabMissed = file_get_contents($sbMissed);
-      $getMissed = json_decode($tabMissed, true);
-      $finalMissed = $getMissed['data']['missed'];
+      $getMissed = $this->callApi($sbMissed);
+      $finalMissed = isset($getMissed['data']['missed']) ? $getMissed['data']['missed'] : array();
       /* Avalaible for each episode :
       "airdate": "2015-08-21",
       "airs": "vendredi 8:00 ",
@@ -272,18 +291,12 @@ class pvremote extends eqLogic {
       "tvdbid": 255326,
       "weekday": 5
       */
-      $recordEp = '[';
-      $virgule = 0;
+      $list = array();
       $coming = pvremoteCmd::byEqLogicIdAndLogicalId($this->getId(),'missed');
       foreach($finalMissed as $episode) {
-        if ($virgule == 0) {
-          $virgule = 1;
-        } else {
-          $recordEp = $recordEp . ',';
-        }
-        $recordEp = $recordEp . '{"show_name":"' . $episode['show_name'] . '","season":"' . $episode['season'] . '","episode":"' . $episode['episode'] . '","tvdbid":"' . $episode['tvdbid'] . '"}';
+        $list[] = self::keep($episode, array('show_name', 'season', 'episode', 'tvdbid'));
       }
-      $recordEp = $recordEp . ']';
+      $recordEp = json_encode($list);
       //log::add('pvremote', 'debug', 'Dump : ' . $recordEp);
       //log::add('pvremote', 'debug', print_r($coming,true));
       $coming->setConfiguration('value', $recordEp);
@@ -293,9 +306,8 @@ class pvremote extends eqLogic {
 
       // On récupère et sauvegarde les épisodes récupérés
       $sbPlaylist = $sbAddr . '?cmd=history&type=downloaded';
-      $tabPlaylist = file_get_contents($sbPlaylist);
-      $getPlaylist = json_decode($tabPlaylist, true);
-      $finalPlaylist = $getPlaylist['data'];
+      $getPlaylist = $this->callApi($sbPlaylist);
+      $finalPlaylist = isset($getPlaylist['data']) ? $getPlaylist['data'] : array();
       /* Avalaible for each episode :
       "date": "2015-08-21 06:13",
       "episode": 7,
@@ -310,18 +322,12 @@ class pvremote extends eqLogic {
       "tvdbid": 277462,
       "version": -1
       */
-      $recordEp = '[';
-      $virgule = 0;
+      $list = array();
       $playlist = pvremoteCmd::byEqLogicIdAndLogicalId($this->getId(),'playlist');
       foreach($finalPlaylist as $episode) {
-        if ($virgule == 0) {
-          $virgule = 1;
-        } else {
-          $recordEp = $recordEp . ',';
-        }
-        $recordEp = $recordEp . '{"show_name":"' . $episode['show_name'] . '","season":"' . $episode['season'] . '","episode":"' . $episode['episode'] . '","resource":"' . $episode['resource'] . '","tvdbid":"' . $episode['tvdbid'] . '"}';
+        $list[] = self::keep($episode, array('show_name', 'season', 'episode', 'resource', 'tvdbid'));
       }
-      $recordEp = $recordEp . ']';
+      $recordEp = json_encode($list);
       //slog::add('pvremote', 'debug', 'Dump : ' . $recordEp);
       //log::add('pvremote', 'debug', print_r($playlist,true));
       $playlist->setConfiguration('value', $recordEp);
@@ -331,22 +337,16 @@ class pvremote extends eqLogic {
     } else {
       //On récupère et sauvegarde les épisodes à venir
       $sbWanted = $sbAddr . 'media.list/?status=active';
-      $tabWanted = file_get_contents($sbWanted);
-      $getWanted = json_decode($tabWanted, true);
-      $finalWanted = $getWanted['movies'];
-      $recordEp = '[';
-      $virgule = 0;
+      $getWanted = $this->callApi($sbWanted);
+      $finalWanted = isset($getWanted['movies']) ? $getWanted['movies'] : array();
+      $list = array();
       $wanted = pvremoteCmd::byEqLogicIdAndLogicalId($this->getId(),'wanted');
       foreach($finalWanted as $episode) {
         //log::add('pvremote', 'debug', print_r($episode,true));
-        if ($virgule == 0) {
-          $virgule = 1;
-        } else {
-          $recordEp = $recordEp . ',';
-        }
-        $recordEp = $recordEp . '{"movie_name":"' . $episode['info']['original_title'] . '","tmdbid":"' . $episode['info']['tmdb_id'] . '"}';
+        $info = self::keep(isset($episode['info']) ? $episode['info'] : array(), array('original_title', 'tmdb_id'));
+        $list[] = array('movie_name' => $info['original_title'], 'tmdbid' => $info['tmdb_id']);
       }
-      $recordEp = $recordEp . ']';
+      $recordEp = json_encode($list);
       //log::add('pvremote', 'debug', 'Dump : ' . $recordEp);
       //log::add('pvremote', 'debug', print_r($coming,true));
       $wanted->setConfiguration('value', $recordEp);
@@ -355,22 +355,16 @@ class pvremote extends eqLogic {
       //log::add('pvremote', 'debug', print_r($coming,true));
 
       $sbWanted = $sbAddr . 'media.list/?release_status=snatched,available';
-      $tabWanted = file_get_contents($sbWanted);
-      $getWanted = json_decode($tabWanted, true);
-      $finalWanted = $getWanted['movies'];
-      $recordEp = '[';
-      $virgule = 0;
+      $getWanted = $this->callApi($sbWanted);
+      $finalWanted = isset($getWanted['movies']) ? $getWanted['movies'] : array();
+      $list = array();
       $wanted = pvremoteCmd::byEqLogicIdAndLogicalId($this->getId(),'snatched');
       foreach($finalWanted as $episode) {
         //log::add('pvremote', 'debug', print_r($episode,true));
-        if ($virgule == 0) {
-          $virgule = 1;
-        } else {
-          $recordEp = $recordEp . ',';
-        }
-        $recordEp = $recordEp . '{"movie_name":"' . $episode['info']['original_title'] . '","tmdbid":"' . $episode['info']['tmdb_id'] . '"}';
+        $info = self::keep(isset($episode['info']) ? $episode['info'] : array(), array('original_title', 'tmdb_id'));
+        $list[] = array('movie_name' => $info['original_title'], 'tmdbid' => $info['tmdb_id']);
       }
-      $recordEp = $recordEp . ']';
+      $recordEp = json_encode($list);
       //log::add('pvremote', 'debug', 'Dump : ' . $recordEp);
       //log::add('pvremote', 'debug', print_r($coming,true));
       $wanted->setConfiguration('value', $recordEp);
@@ -380,8 +374,12 @@ class pvremote extends eqLogic {
     }
   }
 
-  public function sendCommand($server,$request) {
+  public static function sendCommand($server,$request) {
     $pvr = self::byLogicalId($server, 'pvremote');
+    if (!is_object($pvr)) {
+      log::add('pvremote', 'error', 'Equipement introuvable : ' . $server);
+      return;
+    }
     log::add('pvremote', 'info', 'Call ' . $server . ' ' . $request);
     $addr = $pvr->getConfiguration('addr');
     $key = $pvr->getConfiguration('key');
@@ -391,30 +389,27 @@ class pvremote extends eqLogic {
     switch ($request) {
       case 'getmissed' :
       $missed = pvremoteCmd::byEqLogicIdAndLogicalId($pvr->getId(),'missed');
-      $misElts = json_decode($missed->getConfiguration('value'),1);
+      $misElts = self::decodeList($missed->getConfiguration('value'));
       foreach($misElts as $cmd){
         $sbMissed = $sbAddr . '?cmd=episode.search&tvdbid=' . $cmd['tvdbid'] . '&season=' . $cmd['season'] . '&episode=' . $cmd['episode'];
         $result = file_get_contents($sbMissed);
-        log::add('pvremote', 'info', 'Call ' . $sbMissed);
+        log::add('pvremote', 'info', 'Relance ' . $cmd['tvdbid'] . ' ' . $cmd['season'] . 'x' . $cmd['episode']);
       }
       break;
 
       case 'clearhist' :
       $sbClear = $sbAddr . '?cmd=history.clear';
       $result = file_get_contents($sbClear);
-      log::add('pvremote', 'info', 'Call ' . $sbClear);
       break;
 
       case 'update' :
       $sbClear = $sbAddr . 'manage.update/';
       $result = file_get_contents($sbClear);
-      log::add('pvremote', 'info', 'Call ' . $sbClear);
       break;
 
       case 'search' :
       $sbClear = $sbAddr . 'search/';
       $result = file_get_contents($sbClear);
-      log::add('pvremote', 'info', 'Call ' . $sbClear);
       break;
     }
   }
@@ -431,11 +426,11 @@ class pvremote extends eqLogic {
 
     if ($this->getConfiguration('type') == 'sickbeard') {
       $playlist = pvremoteCmd::byEqLogicIdAndLogicalId($this->getId(),'playlist');
-      $playElts = json_decode($playlist->getConfiguration('value'),1);
+      $playElts = self::decodeList($playlist->getConfiguration('value'));
       $coming = pvremoteCmd::byEqLogicIdAndLogicalId($this->getId(),'coming');
-      $comElts = json_decode($coming->getConfiguration('value'),1);
+      $comElts = self::decodeList($coming->getConfiguration('value'));
       $missed = pvremoteCmd::byEqLogicIdAndLogicalId($this->getId(),'missed');
-      $misElts = json_decode($missed->getConfiguration('value'),1);
+      $misElts = self::decodeList($missed->getConfiguration('value'));
       $playlistList = '<a href="#" class="list-group-item disabled">Disponible</a>';
       $comingList = '<a href="#" class="list-group-item disabled">Aujourd\'hui</a>';
       $missedList = '<a href="#" class="list-group-item disabled">Manqués</a>';
@@ -463,9 +458,9 @@ class pvremote extends eqLogic {
     } else {
 
       $coming = pvremoteCmd::byEqLogicIdAndLogicalId($this->getId(),'wanted');
-      $comElts = json_decode($coming->getConfiguration('value'),1);
+      $comElts = self::decodeList($coming->getConfiguration('value'));
       $missed = pvremoteCmd::byEqLogicIdAndLogicalId($this->getId(),'snatched');
-      $misElts = json_decode($missed->getConfiguration('value'),1);
+      $misElts = self::decodeList($missed->getConfiguration('value'));
       $comingList = '<a href="#" class="list-group-item disabled">Voulus</a>';
       $missedList = '<a href="#" class="list-group-item disabled">Récupérables</a>';
 
